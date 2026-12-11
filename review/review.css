@@ -167,6 +167,81 @@
   cursor: pointer;
   font-size: .8rem;
 }
+.copy-gate {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: var(--well);
+  font-size: .78rem;
+}
+.copy-gate[data-mode="verified"] {
+  background: var(--selection);
+  border-color: #9baf91;
+  color: var(--accent-dark);
+}
+.copy-gate[data-mode="inspection"] {
+  background: #f2e4dc;
+  border-color: #d3a08d;
+  color: var(--danger);
+}
+.copy-gate-head strong {
+  font-size: .86rem;
+}
+.copy-identity {
+  margin-top: 3px;
+  color: var(--sub);
+  font-size: .74rem;
+  overflow-wrap: anywhere;
+}
+.copy-gate[data-mode="inspection"] .copy-identity {
+  color: #7c4a3c;
+}
+.copy-endpoints {
+  list-style: none;
+  margin: 7px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+}
+.copy-check {
+  font-size: .75rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 5px;
+  align-items: baseline;
+}
+.copy-check[data-state="ok"] strong::before {
+  content: "✓ ";
+}
+.copy-check[data-state="bad"] strong::before {
+  content: "✕ ";
+}
+.copy-reasons {
+  margin: 6px 0 0;
+  padding-inline-start: 18px;
+  font-size: .74rem;
+}
+.copy-note {
+  margin-top: 6px;
+  font-size: .74rem;
+}
+.copy-badge {
+  align-self: start;
+  justify-self: end;
+  font-size: .66rem;
+  line-height: 1.5;
+  padding: 0 6px;
+  border-radius: 9px;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+}
+.copy-badge-ok {
+  color: var(--accent-dark);
+}
+.copy-badge-warn {
+  color: var(--danger);
+}
 .compare-panel table {
   border-collapse: collapse;
   font-size: .73rem;

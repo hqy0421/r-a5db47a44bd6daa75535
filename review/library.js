@@ -8,7 +8,7 @@ function readWorkspace(storage) {
   try {
     const parsed = JSON.parse(storage.getItem(key));
     if (!parsed || !Array.isArray(parsed.takes)) {
-      return { takes: [], preferences: {} };
+      return { takes: [], preferences: {}, copies: {} };
     }
     const takes = parsed.takes.slice(0, capacity).flatMap(value => {
       try {
@@ -17,14 +17,18 @@ function readWorkspace(storage) {
         return [];
       }
     });
+    const copies = parsed.copies && typeof parsed.copies === 'object' && !Array.isArray(parsed.copies)
+      ? parsed.copies
+      : {};
     return {
       takes,
       selected: parsed.selected,
       reference: parsed.reference,
-      preferences: parsed.preferences && typeof parsed.preferences === 'object' ? parsed.preferences : {}
+      preferences: parsed.preferences && typeof parsed.preferences === 'object' ? parsed.preferences : {},
+      copies
     };
   } catch {
-    return { takes: [], preferences: {} };
+    return { takes: [], preferences: {}, copies: {} };
   }
 }
 
@@ -55,15 +59,28 @@ export class ReviewLibrary extends EventTarget {
     return this.takes.find(take => take.id === this.#workspace.reference) ?? null;
   }
 
+  // 外来排练副本的核验结论（verified / inspection），按排练 id 保存；
+  // 本机自己录制的排练没有核验记录，闸门对其完全开放。
+  copyAttestation(id) {
+    return this.#workspace.copies[id] ?? null;
+  }
+
+  get copyAttestations() {
+    return { ...this.#workspace.copies };
+  }
+
   get lastSave() {
     return this.#lastSave;
   }
 
-  add(take) {
+  add(take, attestation = null) {
     const collected = normalizeTake(take);
     const distinct = this.#workspace.takes.filter(entry => entry.id !== collected.id);
     this.#workspace.takes = [collected, ...distinct].slice(0, capacity);
     this.#workspace.selected = collected.id;
+    if (attestation && typeof attestation === 'object' && attestation.id === collected.id) {
+      this.#workspace.copies = { ...this.#workspace.copies, [collected.id]: attestation };
+    }
     this.#sync('add');
     return collected;
   }
@@ -96,6 +113,7 @@ export class ReviewLibrary extends EventTarget {
     this.#workspace.takes = [];
     this.#workspace.selected = null;
     this.#workspace.reference = null;
+    this.#workspace.copies = {};
     this.#sync('clear');
   }
 

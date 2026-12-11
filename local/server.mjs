@@ -1,15 +1,55 @@
 
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { MediaStore } from './media-store.mjs';
+import { pngDimensions } from './cdp.mjs';
+
+const digestPattern = /^[a-f0-9]{64}$/;
 
 const mime = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
   '.png': 'image/png'
 };
+
+const copyBodyLimit = 32 * 1024 * 1024;
+
+function readRequestBody(request, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let settled = false;
+    request.on('data', chunk => {
+      size += chunk.length;
+      if (size > limit) {
+        if (!settled) {
+          settled = true;
+          reject(new Error('副本超过 32 MB。'));
+        }
+        request.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.on('end', () => {
+      if (!settled) {
+        settled = true;
+        resolve(Buffer.concat(chunks));
+      }
+    });
+    request.on('error', error => {
+      if (!settled) {
+        settled = true;
+        reject(error);
+      }
+    });
+  });
+}
 
 function send(response, code, type, body, options = {}) {
   response.writeHead(code, {
@@ -67,6 +107,47 @@ export async function startServer({ site, runtime, capture, port = 0 }) {
         } finally {
           activeCapture = null;
         }
+      }
+      if (url.pathname === '/api/copy' && request.method === 'POST') {
+        if (request.headers.origin !== origin || request.headers['x-ledger-capture'] !== 'workbench') {
+          return json(response, 403, { error: 'Open the workbench before handing over a rehearsal copy.' });
+        }
+        let body;
+        try {
+          body = JSON.parse((await readRequestBody(request, copyBodyLimit)).toString('utf8'));
+        } catch (error) {
+          return json(response, 400, { error: error.message || '副本内容无法读取。' });
+        }
+        const entries = body?.endpoints;
+        if (!entries || typeof entries !== 'object' || Array.isArray(entries)) {
+          return json(response, 400, { error: '副本缺少开场 / 收场端点图片。' });
+        }
+        const saved = {};
+        for (const [key, entry] of Object.entries(entries)) {
+          if (key !== 'before' && key !== 'after') {
+            return json(response, 400, { error: '副本只接受开场（before）与收场（after）两个端点。' });
+          }
+          if (!entry || typeof entry.data !== 'string' || !digestPattern.test(entry.digest ?? '')) {
+            return json(response, 400, { error: key + ' 副本图片索引不完整。' });
+          }
+          let image;
+          try {
+            image = Buffer.from(entry.data, 'base64');
+          } catch {
+            return json(response, 400, { error: key + ' 图片 base64 无效。' });
+          }
+          if (image.length === 0 || createHash('sha256').update(image).digest('hex') !== entry.digest) {
+            return json(response, 400, { error: key + ' 图片摘要与排练索引不符，已拒绝写入本机媒体库。' });
+          }
+          let size;
+          try {
+            size = pngDimensions(image);
+          } catch {
+            return json(response, 400, { error: key + ' 携带的图片不是有效 PNG。' });
+          }
+          saved[key] = await media.storeCapture({ image, ...size });
+        }
+        return json(response, 201, { endpoints: saved });
       }
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         return json(response, 405, { error: 'Method unavailable.' });

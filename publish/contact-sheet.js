@@ -24,14 +24,17 @@ function assemblePanels(take, reference) {
 }
 
 
-export async function makeSheetImages(take, reference) {
+export async function makeSheetImages(take, reference, resolveSource = null) {
   return Promise.all(assemblePanels(take, reference).map(async input => {
     const { title, type, owner, shot } = input;
     if (!shot) {
       return { title, type, owner, image: null, problem: '这端未取得截图。' };
     }
     try {
-      const image = await decodeImage(shot.media.url);
+      const src = typeof resolveSource === 'function'
+        ? resolveSource(input.take, shot)
+        : shot.media.url;
+      const image = await decodeImage(src);
       const canvas = createCropCanvas(shot, image, shot.layout.viewBox);
       return {
         title,

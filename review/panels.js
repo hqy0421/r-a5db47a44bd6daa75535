@@ -6,6 +6,7 @@ import { frameRows } from '../analysis/motion.js';
 import { describePlate, formats } from '../gallery/catalog.js';
 import { routeLabel } from '../gallery/state.js';
 import { displayDisposition } from '../publish/gate.js';
+import { endpointRoles, timePointText } from '../publish/copy.js';
 
 export function node(tag, words, cls) {
   const element = document.createElement(tag);
@@ -21,15 +22,21 @@ export function node(tag, words, cls) {
 const ms = value => value == null ? '—' : Math.round(value) + ' ms';
 const alpha = value => value == null ? '—' : (value * 100).toFixed() + '%';
 
-function listItem(take, selected, reference) {
+function listItem(take, selected, reference, attestation = null) {
   const button = node('button', undefined, 'history-entry');
   button.type = 'button';
   button.dataset.take = take.id;
+  button.dataset.copyMode = attestation ? attestation.mode : 'local';
   button.setAttribute('aria-pressed', String(take.id === selected?.id));
   const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(take.created);
   button.append(node('strong', routeLabel(take.direction)), node('small', describePlate(take.context.plate) + ' · ' + time));
   if (take.id === reference?.id) {
     button.append(node('span', '参考', 'archive-reference'));
+  }
+  if (attestation?.mode === 'verified') {
+    button.append(node('span', '副本已核验', 'copy-badge copy-badge-ok'));
+  } else if (attestation?.mode === 'inspection') {
+    button.append(node('span', '仅供核查', 'copy-badge copy-badge-warn'));
   }
   return button;
 }
@@ -40,7 +47,8 @@ export function renderHistory(panel, library) {
     panel.replaceChildren(node('p', '换场完成后，排练会出现在这里。', 'quiet'));
     return;
   }
-  panel.replaceChildren(...takes.map(take => listItem(take, library.active, library.reference)));
+  panel.replaceChildren(...takes.map(take =>
+    listItem(take, library.active, library.reference, library.copyAttestation(take.id))));
 }
 
 function metric(label, value) {
@@ -79,24 +87,32 @@ export function renderSummary(panel, take, summary, verdict) {
   panel.replaceChildren(card, status);
 }
 
-export function renderShots(panel, take, selectedFrame) {
+export function renderShots(panel, take, selectedFrame, resolveSource = null) {
   const exposures = [
     ['before', '离场'],
     ['middle', '过渡'],
     ['after', '抵达']
   ];
-  panel.replaceChildren(...exposures.map(([key, label]) => {
+  panel.replaceChildren(...exposures.map(([key, fallbackLabel]) => {
     const shot = take.images[key];
+    const role = endpointRoles[key] ?? null;
+    const label = role ? role.zh + '（' + fallbackLabel + '）' : fallbackLabel;
     const figure = node('figure', undefined, 'exposure-tile');
     figure.dataset.exposure = key;
+    if (role) {
+      figure.dataset.endpointRole = role.role;
+    }
     if (key === 'middle' && selectedFrame !== null) {
       figure.dataset.selected = 'true';
     }
     if (shot?.media) {
+      const src = typeof resolveSource === 'function'
+        ? resolveSource(take, shot)
+        : shot.media.url;
       const image = node('img');
-      image.src = shot.media.url;
+      image.src = src;
       image.loading = 'lazy';
-      image.alt = label + '视口截图';
+      image.alt = label + '实拍原图';
       image.width = shot.media.width;
       image.height = shot.media.height;
       image.addEventListener('error', () => {
@@ -106,9 +122,77 @@ export function renderShots(panel, take, selectedFrame) {
     } else {
       figure.append(node('p', '当前排练没有这张截图。', 'quiet'));
     }
-    figure.append(node('figcaption', shot?.media ? label + ' · ' + ms(shot.at) : label));
+    const captionWords = shot?.media
+      ? label + ' · ' + timePointText(shot.at)
+      : label;
+    figure.append(node('figcaption', captionWords));
     return figure;
   }));
+}
+
+/**
+ * 副本身份与核验闸门卡片。任何有效的排练报单都能显示身份与送刊判断；
+ * 只有 verified 副本才开放审片出校样，inspection 副本明确“只供核查”。
+ */
+export function renderCopyGate(panel, take, attestation) {
+  panel.replaceChildren();
+  if (!attestation || !take) {
+    panel.hidden = true;
+    panel.dataset.mode = 'local';
+    return;
+  }
+  panel.hidden = false;
+  panel.dataset.mode = attestation.mode;
+  panel.classList.toggle('is-verified', attestation.mode === 'verified');
+  panel.classList.toggle('is-inspection', attestation.mode === 'inspection');
+
+  const head = node('div', undefined, 'copy-gate-head');
+  head.append(node('strong', attestation.mode === 'verified'
+    ? '副本核验通过 · 开场与收场两张原图齐全，且确属这次排练'
+    : '副本仅供核查 · 首尾原图未通过齐全与归属核验'));
+  panel.append(head);
+
+  const identity = node('p', undefined, 'copy-identity');
+  identity.textContent = '排练身份：' + routeLabel(take.direction) + ' · ' +
+    describePlate(take.context.plate) + ' · ' +
+    new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(take.created) +
+    ' · ' + take.id;
+  panel.append(identity);
+
+  const checks = node('ul', undefined, 'copy-endpoints');
+  for (const key of ['before', 'after']) {
+    const check = attestation.endpoints?.[key];
+    if (!check) {
+      continue;
+    }
+    const ok = check.present && check.digestMatch && check.bytesMatch && check.dimensionsMatch;
+    const row = node('li', undefined, 'copy-check');
+    row.dataset.endpoint = key;
+    row.dataset.state = ok ? 'ok' : 'bad';
+    const statusWords = ok
+      ? '齐全 · 摘要一致（确属本次排练）'
+      : check.embedded
+        ? '已携带图片，但' + (check.digestMatch ? '尺寸 / 字节异常' : '摘要不符（疑似另一轮图片）')
+        : '缺少原图';
+    row.append(
+      node('strong', check.zh),
+      node('span', ' · ' + timePointText(check.at)),
+      node('span', ' · ' + statusWords)
+    );
+    checks.append(row);
+  }
+  panel.append(checks);
+
+  if (attestation.mode === 'inspection' && attestation.reasons.length) {
+    const reasons = node('ul', undefined, 'copy-reasons');
+    for (const reason of attestation.reasons) {
+      reasons.append(node('li', reason.detail));
+    }
+    panel.append(reasons);
+    panel.append(node('p', '仍可核对这份副本的排练条目与送刊判断；它只供核查，不能继续审片或出首尾校样。工作台里已有的排练可照常打开。', 'copy-note'));
+  } else {
+    panel.append(node('p', '两张端点原图均可打开并已标明时点；现在可以继续审片，并下载一张首尾校样。', 'copy-note'));
+  }
 }
 
 export function renderFrameSelection(select, take, current) {

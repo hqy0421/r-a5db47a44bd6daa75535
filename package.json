@@ -7,7 +7,8 @@
   "scripts": {
     "start": "node local/main.mjs",
     "build": "node tools/build.mjs",
-    "test": "node --test test/domain.test.mjs test/host.test.mjs",
-    "test:browser": "node test/browser.mjs"
+    "test": "node --test test/domain.test.mjs test/host.test.mjs test/copy.test.mjs",
+    "test:browser": "node test/browser.mjs",
+    "test:copy": "node test/browser-copy.mjs"
   }
 }
